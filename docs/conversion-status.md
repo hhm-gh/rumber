@@ -5,7 +5,7 @@ What has been done, tested and learned while porting the Swift app to Rust. The 
 | Step | Status |
 |---|---|
 | 1. Port the DSP | Done 2026-12-21 |
-| 2. CLI player | Not started |
+| 2. CLI player | Done 2026-12-21 |
 | 3. Tray icon | Not started |
 | 4. Popover | Not started |
 | 5. Settings | Not started |
@@ -75,7 +75,7 @@ Finding A is the first problem and finding B is the second. Both were in the Swi
 
 **What was done.** The levels were kept so rumber sounds the same. The property test allows ±8, which is far above real peaks but still catches a runaway filter.
 
-**Still to do in step 2.** Clamp the final output to ±1.0 after volume, and test it.
+**Settled in step 2.** The final output is limited to ±1.0 after volume.
 
 ### Finding D: the speech blocker's center frequency and Q did nothing
 
@@ -93,11 +93,61 @@ Fixes A and B were then copied back into the Swift app on 2026-12-21, and the sp
 
 ## 2. CLI player
 
-Not started. Carried over from step 1: clamp the output to ±1.0 after volume (finding C).
+This step makes sound come out of the speakers, driven from the command line, before there is any menu bar app.
+
+### What was done
+
+- Wrote `rumber-audio`. Its two halves run on different threads:
+  - `Engine` runs on the main thread. It decides when a sound stream should exist: play, stop, toggle, and restart after an output device change.
+  - `render` runs on the audio thread, which macOS calls many times a second for the next few milliseconds of sound. It applies the volume and the fade.
+- The two share only `Params`, a small set of values that can be read and written safely without waiting. The audio thread must never wait, because a late buffer is heard as a click.
+- Playback goes through the `cpal` crate, in 32-bit stereo at the device's own sample rate.
+- Added the player: `cargo run --release --example play -- brown --volume 0.3`. It plays until you press Enter, or for `--seconds N`.
+- Limited the output to ±1.0 after volume, which settles finding C from step 1.
+- Added the GitHub checks (`.github/workflows/ci.yml`) and `deny.toml`, which lists the licenses that dependencies may use.
+
+### Tests
+
+There are 25 new tests, 44 in total. All pass, in debug and release builds, and `cargo clippy` reports nothing.
+
+| Tests | What they show |
+|---|---|
+| 11 state tests (`tests/engine.rs`) | One for each arrow in the playback diagram in `plan.md` §5, with starting and its result tested as one step |
+| 4 state tests (same file) | Cases the diagram leaves open: a restart that fails, a device change during a fade-out, repeated play or stop, and toggle from each state |
+| 6 sound tests (same file) | Fades are smooth and take 2,000 frames (42 ms at 48 kHz); silence after the fade-out; the fade always fits before the stream closes; output never exceeds ±1.0; volume works; a restart uses the new device's sample rate |
+| 2 threading tests (`tests/threading.rs`) | Output stays valid while another thread changes the settings as fast as it can; a change is heard in the very next buffer |
+| 2 unit tests (`src/params.rs`) | Volume and cutoff are limited to their ranges; only a real change of noise type restarts the noise |
+
+These tests use a pretend output device (`FakeBackend`), so they need no speakers and never wait for real time to pass. In debug builds the test run aborts if the audio callback allocates memory, which could make it late.
+
+To check that the tests catch mistakes, six were made on purpose in a scratch copy, and each one failed at least one test: no output limit, no fade-out, a memory allocation in the callback, the wrong sample rate, a cancelled stop that still closes the stream, and a failed start that leaves the engine stuck.
+
+Real playback was checked on the development Mac's default output with white, pink and brown noise at low volume. Each run went from fading in to playing, fading out and stopped. This shows that macOS was asking for sound and getting it; nobody has yet listened for sound quality.
+
+### Finding E: stop then play quickly leaves the Swift app silent
+
+**Symptom.** In the Swift app, if you stop and press play again within 0.3 seconds, it shows that it is playing but goes silent. Confirmed by running the Swift engine at zero volume: half a second later it still said it was playing, but its audio engine was gone.
+
+**Cause.** Stop sets a 0.3-second timer to shut the audio down after the fade-out. Pressing play doesn't cancel that timer, so when it goes off it shuts down the new audio.
+
+**In rumber.** Play during a fade-out cancels the shutdown and turns the same stream back up. A test covers it. The Swift app still has this bug.
+
+### Finding F: a failed start leaves the Swift app stuck
+
+**Symptom.** If the audio can't start, for example with no output device, pressing play again in the Swift app does nothing. This comes from reading the code; it was not reproduced.
+
+**Cause.** The app records "should be playing" before it tries to start and doesn't clear that when the start fails. The next play sees it and returns early.
+
+**In rumber.** A failed start goes back to stopped and reports the error, so play can be tried again. A test covers it. The Swift app still has this bug.
+
+### Not verified yet
+
+- **GitHub checks.** The workflow runs on a GitHub Mac at every push. Its first run comes with the push of this step.
+- **Switching devices for real.** The restart logic is tested only with the pretend device. That is step 6.
 
 ## 3. Tray icon
 
-Not started.
+Not started. Carried over from step 2: the engine has no timer, so the app's event loop has to call `Engine::update` at `next_deadline()` and also check regularly for device changes. Opening or closing a stream holds up the main thread for some tens of milliseconds.
 
 ## 4. Popover
 
@@ -109,7 +159,7 @@ Not started.
 
 ## 6. Device changes
 
-Not started. Carried over from step 1: check the sample rate real AirPods use during a call, and that playback survives the switch (finding A).
+Not started. Carried over from step 1: check the sample rate real AirPods use during a call, and that playback survives the switch (finding A). Carried over from step 2: `cpal` reports a switch to a different output device, but not the same device changing its sample rate, so that needs its own listener if macOS doesn't handle it well.
 
 ## 7. Ship
 

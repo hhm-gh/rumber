@@ -1,0 +1,16 @@
+# Checked in CI by `cargo deny check`: licenses, advisories and sources.
+
+[graph]
+targets = ["aarch64-apple-darwin", "x86_64-apple-darwin"]
+
+[licenses]
+allow = ["MIT", "Apache-2.0", "BSD-1-Clause"]
+
+[bans]
+multiple-versions = "allow"
+wildcards = "deny"
+allow-wildcard-paths = true
+
+[sources]
+unknown-registry = "deny"
+unknown-git = "deny"

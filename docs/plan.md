@@ -1,6 +1,6 @@
 # rumber plan
 
-rumber is a menu bar noise generator for macOS, written in Rust as a single native binary. It is a port of an existing Swift app, the *reference implementation*, which stays in use until rumber reaches parity. Step 1 of §9 is built; this doc covers scope, stack, architecture, control flow and the order of work.
+rumber is a menu bar noise generator for macOS, written in Rust as a single native binary. It is a port of an existing Swift app, the *reference implementation*, which stays in use until rumber reaches parity. Steps 1 and 2 of §9 are built; this doc covers scope, stack, architecture, control flow and the order of work.
 
 The reference source is the separate Swift repo at `~/code/umber` (`github.com/hhm-gh/umber`), about 1,300 lines in four files: `UmberApp.swift`, `ContentView.swift`, `AudioEngine.swift` and `NoiseGenerator.swift`. Those are the real file and repo names, so they are the only places the old name appears in this doc; everywhere else this doc calls it "the Swift app".
 
@@ -35,7 +35,7 @@ Out of scope for v1: a speech blocker (removed from both apps, 2026-12-21), loca
 A Cargo workspace with three crates, layered so the bottom two have no UI dependency:
 
 - **`rumber-dsp`**: pure signal processing, `no_std`-friendly, no I/O. `NoiseType`, `LowPass`, `NoiseGenerator`. A port of `NoiseGenerator.swift`, fully unit-testable, with two deliberate fixes to the low-pass filter, explained in `conversion-status.md` §1.
-- **`rumber-audio`**: owns the cpal output stream. Exposes `Engine { play(), stop(), toggle(), params: Arc<Params> }`. `Params` is a struct of atomics (`AtomicF32` volume, cutoff; `AtomicU8` noise type; `AtomicBool` reset flag and is-playing). The render callback reads these once per buffer and never locks or allocates. Fade state lives inside the callback. On stop, the stream is dropped about 300 ms later, after the fade-out. On a stream error or a default-device change, the engine rebuilds the stream at the new sample rate.
+- **`rumber-audio`**: owns the cpal output stream. Exposes `Engine { play(), stop(), toggle(), update(), state(), params() }`. The engine has no timer of its own: the event loop calls `update(now)`, which does whatever is due. `Params` is a struct of atomics (`AtomicF32` volume, cutoff; `AtomicU8` noise type; `AtomicBool` reset flag and is-playing). The render callback reads these once per buffer and never locks or allocates. Fade state lives inside the callback. On stop, the stream is dropped about 300 ms later, after the fade-out. On a stream error or a default-device change, the engine rebuilds the stream at the new sample rate.
 - **`rumber-app`**: the binary. Runs the event loop, creates the tray icon, shows and hides the popover window, draws the egui UI, loads and saves settings, and renders the play/pause tray icon.
 
 This also fixes a latent race in the Swift version: there, `didSet` writes generator fields from the main thread while the render thread reads them. In Rust, the UI only stores atomics, and the render thread alone touches generator state, applying new parameters at buffer boundaries.
@@ -191,7 +191,7 @@ References:
 
 - `rumber-dsp` takes its random source as a parameter (a seeded `rand::rngs::Xoshiro256PlusPlus`), so its output is deterministic under test.
 - The body of the render callback is a free function, `render(params: &Params, state: &mut RenderState, out: &mut [f32])`. cpal calls it in the app; tests call it directly with a `Vec<f32>`.
-- `rumber-audio` uses an `AudioBackend` trait (`start(sample_rate, callback)`, `stop()`, device-change events). The real implementation wraps cpal. A `FakeBackend` in tests drives the callback by hand and can raise a device change on demand.
+- `rumber-audio` uses an `AudioBackend` trait (`start(setup)`, where `setup` builds the callback once the sample rate is known, `stop()` and `take_device_change()`). The real implementation wraps cpal. A `FakeBackend` in tests drives the callback by hand and can raise a device change on demand.
 
 **Unit tests (`rumber-dsp`).** Filter response against values computed by hand for a known cutoff; `reset()` returns filters to zero state; the cutoff slider's log mapping (`hz(position(x)) ≈ x`, 100 Hz steps, 100 Hz–10 kHz bounds); `NoiseType` round-trips through its settings string.
 
@@ -234,7 +234,7 @@ What GitHub provides for a public repo, and what to use. rumber is public, so ne
 
 **Free for a public repo, and used:**
 
-- **GitHub Actions** runs the checks on every push to `main`. Standard runners, macOS included, have no minute limit on public repos, so the macOS job could run on every push too. It is still kept to releases and manual runs below because macOS runners are slower to start; move it to every push if the app crate starts breaking between releases.
+- **GitHub Actions** runs the checks on every push to `main`. Standard runners, macOS included, have no minute limit on public repos.
 - **Dependency graph and Dependabot alerts** read `Cargo.lock` and warn when a crate has a known security advisory. Turn on alerts only: Dependabot's update pull requests don't fit a commit-to-`main` workflow, and `cargo deny` in CI already fails the build on advisories.
 - **CodeQL code scanning** (default setup, which supports Rust): GitHub's static analysis, free on public repos. It mostly targets web and service security bugs, so expect few findings in an audio app, but it costs nothing to turn on.
 - **Secret scanning and push protection**: blocks a push that contains a credential. Worth having on a public repo, since signing and notarization secrets must stay in the Keychain or in Actions secrets, never in files.
@@ -249,41 +249,7 @@ What GitHub provides for a public repo, and what to use. rumber is public, so ne
 
 **Skipped:** branch protection and required status checks, which mostly pay off with pull requests, and this repo doesn't use them.
 
-**The workflow.** One file, `.github/workflows/ci.yml`:
-
-```yaml
-name: CI
-on:
-  push: { branches: [main] }
-  workflow_dispatch:
-  release: { types: [published] }
-
-jobs:
-  check:                       # every push, on fast-starting Linux runners
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-      - uses: dtolnay/rust-toolchain@stable
-        with: { components: "clippy, rustfmt" }
-      - uses: Swatinem/rust-cache@v2
-      - run: sudo apt-get install -y libasound2-dev   # cpal's ALSA headers
-      - run: cargo fmt --all --check
-      - run: cargo clippy -p rumber-dsp -p rumber-audio --all-targets -- -D warnings
-      - run: cargo test -p rumber-dsp -p rumber-audio
-      - uses: EmbarkStudios/cargo-deny-action@v2
-
-  app:                         # macOS-only crate, only on release or by hand
-    if: github.event_name != 'push'
-    runs-on: macos-latest
-    steps:
-      - uses: actions/checkout@v4
-      - uses: dtolnay/rust-toolchain@stable
-      - uses: Swatinem/rust-cache@v2
-      - run: cargo test --workspace
-      - run: cargo build --release -p rumber-app
-```
-
-On Linux, cpal needs the ALSA development headers to build `rumber-audio`, hence the `apt-get` step. An alternative is to put the cpal backend behind a default-on `cpal` Cargo feature and build without it on Linux.
+**The workflow.** One file, `.github/workflows/ci.yml`, with one job on a macOS runner at every push to `main`: format, lint, tests, a release build and `cargo deny`. It runs only on macOS because that is the only platform rumber runs on.
 
 ## 8. Project setup: a separate repo
 
@@ -339,7 +305,7 @@ Each step ends with its tests from §7; a step is done when they pass, not when 
 
 1. **Port the DSP.** *(Done; see `conversion-status.md`.)* Set up the repo as in §8, then write `rumber-dsp`. Port the filters and generators line by line.
    - *Tests:* unit tests in each file; `tests/spectrum.rs` (slopes, cutoff, L/R correlation, levels against reference values from the Swift script in `scripts/`); `tests/properties.rs` (proptest: no NaN, output bounded); `benches/render.rs`.
-2. **CLI player.** `rumber-audio` plus a `cargo run --example play brown` that plays through cpal, so the audio path is verified with no UI.
+2. **CLI player.** *(Done; see `conversion-status.md`.)* `rumber-audio` plus a `cargo run --example play brown` that plays through cpal, so the audio path is verified with no UI.
    - *Tests:* the `AudioBackend` trait and `FakeBackend`; `tests/engine.rs` for fades and the playback state machine (one test per arrow in §5); `assert_no_alloc` around the callback; the cross-thread stress test. Add `.github/workflows/ci.yml` now, the first point with enough to check.
 3. **Tray icon.** `rumber-app` with the tray icon and right-click toggle, and the play/pause icon updating. Hide the Dock icon (activation policy accessory).
    - *Tests:* start `docs/manual-tests.md` with left/right click, multiple displays and Spaces.

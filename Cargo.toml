@@ -11,6 +11,10 @@ publish = false
 
 # Shared versions; crates opt in with `dep.workspace = true`.
 [workspace.dependencies]
+rumber-dsp = { path = "crates/rumber-dsp" }
+assert_no_alloc = "1"
+atomic_float = "1"
+cpal = "0.18"
 criterion = "0.8"
 libm = "0.2"
 proptest = "1"
