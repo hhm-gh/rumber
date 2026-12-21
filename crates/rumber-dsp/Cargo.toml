@@ -1,0 +1,21 @@
+[package]
+name = "rumber-dsp"
+description = "Noise generators and filters for rumber"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[dependencies]
+libm.workspace = true
+rand.workspace = true
+
+[dev-dependencies]
+criterion.workspace = true
+proptest.workspace = true
+rustfft.workspace = true
+
+[[bench]]
+name = "render"
+harness = false

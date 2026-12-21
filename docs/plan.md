@@ -1,22 +1,22 @@
 # rumber plan
 
-rumber is a menu bar noise generator for macOS, written in Rust as a single native binary. It is a port of an existing Swift app, the *reference implementation*, which stays in use until rumber reaches parity. Nothing here is built yet; this doc covers scope, stack, architecture, control flow and the order of work.
+rumber is a menu bar noise generator for macOS, written in Rust as a single native binary. It is a port of an existing Swift app, the *reference implementation*, which stays in use until rumber reaches parity. Step 1 of §9 is built; this doc covers scope, stack, architecture, control flow and the order of work.
 
 The reference source is the separate Swift repo at `~/code/umber` (`github.com/hhm-gh/umber`), about 1,300 lines in four files: `UmberApp.swift`, `ContentView.swift`, `AudioEngine.swift` and `NoiseGenerator.swift`. Those are the real file and repo names, so they are the only places the old name appears in this doc; everywhere else this doc calls it "the Swift app".
 
 ## 1. Goal and scope
 
-Feature parity with the current Swift app:
+Feature parity with the current Swift app, minus its speech blocker:
 
-- Noise types: white, pink, brown, speech blocker.
+- Noise types: white, pink, brown.
 - True stereo: independent generators for left and right channels.
-- Controls: volume, low-pass cutoff (100 Hz – 10 kHz, log slider) for white/pink/brown, speech-blocker center frequency and Q.
+- Controls: volume, low-pass cutoff (100 Hz – 10 kHz, log slider).
 - Click-free fade in and fade out on play/stop.
 - Menu bar icon: right-click toggles playback, left-click opens the popover, Space plays/pauses while the popover is open. No Dock icon.
 - Settings persist across launches (noise type, volume, cutoff, dark mode).
 - Automatic restart when the output device or sample rate changes (e.g. AirPods switching profiles).
 
-Out of scope for v1: localization parity with `Localizable.xcstrings`, App Store sandboxing, platforms other than macOS (the stack allows them later).
+Out of scope for v1: the Swift app's speech blocker (dropped by decision, 2026-12-21), localization parity with `Localizable.xcstrings`, App Store sandboxing, platforms other than macOS (the stack allows them later).
 
 ## 2. Stack
 
@@ -34,8 +34,8 @@ Out of scope for v1: localization parity with `Localizable.xcstrings`, App Store
 
 A Cargo workspace with three crates, layered so the bottom two have no UI dependency:
 
-- **`rumber-dsp`**: pure signal processing, `no_std`-friendly, no I/O. `NoiseType`, `Biquad`, `BandPass`, `LowPass`, `NoiseGenerator`, plus the per-type EQ level tables. A direct port of `NoiseGenerator.swift`, fully unit-testable.
-- **`rumber-audio`**: owns the cpal output stream. Exposes `Engine { play(), stop(), toggle(), params: Arc<Params> }`. `Params` is a struct of atomics (`AtomicF32` volume, cutoff, speech center, speech Q; `AtomicU8` noise type; `AtomicBool` reset flag and is-playing). The render callback reads these once per buffer and never locks or allocates. Fade state lives inside the callback. On stop, the stream is dropped about 300 ms later, after the fade-out. On a stream error or a default-device change, the engine rebuilds the stream at the new sample rate.
+- **`rumber-dsp`**: pure signal processing, `no_std`-friendly, no I/O. `NoiseType`, `LowPass`, `NoiseGenerator`. A port of `NoiseGenerator.swift`, fully unit-testable, with two deliberate fixes to the low-pass filter, explained in `conversion-status.md` §1.
+- **`rumber-audio`**: owns the cpal output stream. Exposes `Engine { play(), stop(), toggle(), params: Arc<Params> }`. `Params` is a struct of atomics (`AtomicF32` volume, cutoff; `AtomicU8` noise type; `AtomicBool` reset flag and is-playing). The render callback reads these once per buffer and never locks or allocates. Fade state lives inside the callback. On stop, the stream is dropped about 300 ms later, after the fade-out. On a stream error or a default-device change, the engine rebuilds the stream at the new sample rate.
 - **`rumber-app`**: the binary. Runs the event loop, creates the tray icon, shows and hides the popover window, draws the egui UI, loads and saves settings, and renders the play/pause tray icon.
 
 This also fixes a latent race in the Swift version: there, `didSet` writes generator fields from the main thread while the render thread reads them. In Rust, the UI only stores atomics, and the render thread alone touches generator state, applying new parameters at buffer boundaries.
@@ -61,7 +61,7 @@ flowchart TB
   subgraph dsp["rumber-dsp"]
     GenL["NoiseGenerator L"]
     GenR["NoiseGenerator R"]
-    Filters["Biquad / LowPass / BandPass<br/>+ EQ bands"]
+    Filters["LowPass"]
   end
 
   CoreAudio[["cpal → CoreAudio → output device"]]
@@ -189,20 +189,20 @@ References:
 
 **Seams that make this possible.**
 
-- `rumber-dsp` takes its random source as a parameter (a seeded `rand::rngs::SmallRng` in tests, a fast RNG in the app), so its output is deterministic under test.
+- `rumber-dsp` takes its random source as a parameter (a seeded `rand::rngs::Xoshiro256PlusPlus`), so its output is deterministic under test.
 - The body of the render callback is a free function, `render(params: &Params, state: &mut RenderState, out: &mut [f32])`. cpal calls it in the app; tests call it directly with a `Vec<f32>`.
 - `rumber-audio` uses an `AudioBackend` trait (`start(sample_rate, callback)`, `stop()`, device-change events). The real implementation wraps cpal. A `FakeBackend` in tests drives the callback by hand and can raise a device change on demand.
 
-**Unit tests (`rumber-dsp`).** Filter coefficients against values computed by hand for known cutoffs and Q; `reset()` returns filters to zero state; the cutoff slider's log mapping (`hz(position(x)) ≈ x`, 100 Hz steps, 100 Hz–10 kHz bounds); `NoiseType` round-trips through its settings string.
+**Unit tests (`rumber-dsp`).** Filter response against values computed by hand for a known cutoff; `reset()` returns filters to zero state; the cutoff slider's log mapping (`hz(position(x)) ≈ x`, 100 Hz steps, 100 Hz–10 kHz bounds); `NoiseType` round-trips through its settings string.
 
 **Statistical / spectral tests.** Exact samples can't be compared with the Swift app (different RNG), so compare the *character* of the noise instead. Render about 10 seconds per noise type at 48 kHz, take an averaged FFT (Welch's method, via `rustfft`), and check that:
 
 - white is flat within ±1.5 dB across 100 Hz–10 kHz, pink slopes about −3 dB per octave, brown about −6 dB per octave below the cutoff;
-- the low-pass is −3 dB at the set cutoff, and the speech blocker peaks near its center frequency;
-- RMS level per type stays within a tolerance of reference values recorded once from the Swift app (a small Swift script writes a WAV per type; the measured numbers are committed as constants);
+- the low-pass is −3 dB at the set cutoff;
+- RMS level per type, overall and in eight octave bands, stays within a tolerance of reference values recorded once from the Swift app (`scripts/reference_levels.swift` prints them and can write a WAV per type; the numbers are committed as constants);
 - left and right channels are uncorrelated (correlation near 0), which confirms true stereo.
 
-**Property-based tests (`proptest`).** For any parameters in range, and any sequence of parameter changes between buffers, the output contains no NaN or infinity and stays within ±1.0. This catches filter blow-ups when the cutoff or Q is swept quickly, the classic biquad failure mode.
+**Property-based tests (`proptest`).** For any parameters in range, and any sequence of parameter changes between buffers, the generator's output contains no NaN or infinity and stays within ±8. It is not limited to ±1.0, because the Swift app's levels exceed that (brown peaks near ±2) and are clipped at the output device; `render` clamps to ±1.0 after applying volume, and step 2 tests that. This catches filter blow-ups when the cutoff is swept quickly, the classic biquad failure mode.
 
 **Render and engine tests (`rumber-audio`, with `FakeBackend`).**
 
@@ -311,8 +311,9 @@ rumber/
 ├── assets/               # app icon (.icns) and tray template images, copied from the Swift app
 ├── docs/
 │   ├── plan.md           # this doc
+│   ├── conversion-status.md  # progress, tests and findings per step
 │   └── manual-tests.md   # pre-release manual checklist (§7)
-├── scripts/              # bundle / sign / notarize helpers; Swift script for reference RMS values
+├── scripts/              # bundle / sign / notarize helpers; Swift script for reference levels
 ├── .github/workflows/    # ci.yml (§7, CI on GitHub)
 ├── README.md
 ├── CLAUDE.md             # short doc map, once docs multiply
@@ -330,14 +331,14 @@ rumber/
 
 **Licensing and provenance.** The DSP is a port of code from the Hush fork, which is MIT-licensed, so this repo carries the MIT `LICENSE` with its own copyright line first and Hush's copyright line kept, as MIT requires, and the README credits both Hush and this repo as the reference implementation.
 
-**Sharing between the two repos.** Nothing is shared at build time. The things that will be reused are copied once and then owned by `rumber`: the EQ level tables and filter constants (ported into `rumber-dsp`), the icon assets, and the bundle identifier. Use a different bundle identifier (e.g. `…rumber`) during development so both apps can be installed and compared side by side, with separate settings, and switch to the final one only if the port replaces the Swift app. If the FFI alternative in §11 is ever chosen, the Swift app would depend on `rumber`'s crates as a git dependency or a prebuilt `staticlib`, and the split already supports that.
+**Sharing between the two repos.** Nothing is shared at build time. The things that will be reused are copied once and then owned by `rumber`: the filter and gain constants (ported into `rumber-dsp`), the icon assets, and the bundle identifier. Use a different bundle identifier (e.g. `…rumber`) during development so both apps can be installed and compared side by side, with separate settings, and switch to the final one only if the port replaces the Swift app. If the FFI alternative in §11 is ever chosen, the Swift app would depend on `rumber`'s crates as a git dependency or a prebuilt `staticlib`, and the split already supports that.
 
 ## 9. Steps
 
 Each step ends with its tests from §7; a step is done when they pass, not when the feature first works.
 
-1. **Port the DSP.** Set up the repo as in §8, then write `rumber-dsp`. Port the filters and generators line by line.
-   - *Tests:* unit tests in each file; `tests/spectrum.rs` (slopes, cutoff, speech peak, L/R correlation, RMS against reference values from the Swift script in `scripts/`); `tests/properties.rs` (proptest: no NaN, output within ±1.0); `benches/render.rs`.
+1. **Port the DSP.** *(Done; see `conversion-status.md`.)* Set up the repo as in §8, then write `rumber-dsp`. Port the filters and generators line by line.
+   - *Tests:* unit tests in each file; `tests/spectrum.rs` (slopes, cutoff, L/R correlation, levels against reference values from the Swift script in `scripts/`); `tests/properties.rs` (proptest: no NaN, output bounded); `benches/render.rs`.
 2. **CLI player.** `rumber-audio` plus a `cargo run --example play brown` that plays through cpal, so the audio path is verified with no UI.
    - *Tests:* the `AudioBackend` trait and `FakeBackend`; `tests/engine.rs` for fades and the playback state machine (one test per arrow in §5); `assert_no_alloc` around the callback; the cross-thread stress test. Add `.github/workflows/ci.yml` now, the first point with enough to check.
 3. **Tray icon.** `rumber-app` with the tray icon and right-click toggle, and the play/pause icon updating. Hide the Dock icon (activation policy accessory).

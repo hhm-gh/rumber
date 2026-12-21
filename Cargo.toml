@@ -1,0 +1,29 @@
+[workspace]
+resolver = "3"
+members = ["crates/*"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+license = "MIT"
+repository = "https://github.com/hhm-gh/rumber"
+publish = false
+
+# Shared versions; crates opt in with `dep.workspace = true`.
+[workspace.dependencies]
+criterion = "0.8"
+libm = "0.2"
+proptest = "1"
+rand = { version = "0.10", default-features = false }
+rustfft = "6"
+
+[profile.release]
+opt-level = 3
+lto = "thin"
+codegen-units = 1
+# A panic must never unwind through the audio callback.
+panic = "abort"
+
+# The signal tests process minutes of audio; unoptimized they are very slow.
+[profile.test]
+opt-level = 2
