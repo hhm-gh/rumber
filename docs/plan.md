@@ -300,12 +300,20 @@ rumber/
 ├── rust-toolchain.toml   # pin the stable channel and components (clippy, rustfmt)
 ├── crates/
 │   ├── rumber-dsp/       # lib, no I/O, no_std-friendly
+│   │   ├── src/          # unit tests in a #[cfg(test)] mod at the bottom of each file
+│   │   ├── tests/        # spectrum.rs, properties.rs: public-API tests
+│   │   └── benches/      # render.rs: criterion benchmarks
 │   ├── rumber-audio/     # lib, depends on rumber-dsp + cpal; examples/play.rs
+│   │   ├── src/          # FakeBackend behind the `test-support` feature
+│   │   └── tests/        # engine.rs: fade, state machine, device change, threading
 │   └── rumber-app/       # bin, depends on rumber-audio + tray-icon + eframe
+│       └── tests/        # ui.rs (egui_kittest), snapshots/ for light/dark images
 ├── assets/               # app icon (.icns) and tray template images, copied from the Swift app
 ├── docs/
-│   └── plan.md           # this doc, moved over and kept current there
-├── scripts/              # bundle / sign / notarize helpers
+│   ├── plan.md           # this doc
+│   └── manual-tests.md   # pre-release manual checklist (§7)
+├── scripts/              # bundle / sign / notarize helpers; Swift script for reference RMS values
+├── .github/workflows/    # ci.yml (§7, CI on GitHub)
 ├── README.md
 ├── CLAUDE.md             # short doc map, once docs multiply
 └── LICENSE               # MIT, crediting Hush as upstream (see below)
@@ -326,13 +334,22 @@ rumber/
 
 ## 9. Steps
 
-1. **Port the DSP.** Set up the repo as in §8, then write `rumber-dsp`. Port the filters and generators line by line. Add the unit, spectral and property tests from §7 as each piece lands.
+Each step ends with its tests from §7; a step is done when they pass, not when the feature first works.
+
+1. **Port the DSP.** Set up the repo as in §8, then write `rumber-dsp`. Port the filters and generators line by line.
+   - *Tests:* unit tests in each file; `tests/spectrum.rs` (slopes, cutoff, speech peak, L/R correlation, RMS against reference values from the Swift script in `scripts/`); `tests/properties.rs` (proptest: no NaN, output within ±1.0); `benches/render.rs`.
 2. **CLI player.** `rumber-audio` plus a `cargo run --example play brown` that plays through cpal, so the audio path is verified with no UI.
+   - *Tests:* the `AudioBackend` trait and `FakeBackend`; `tests/engine.rs` for fades and the playback state machine (one test per arrow in §5); `assert_no_alloc` around the callback; the cross-thread stress test. Add `.github/workflows/ci.yml` now, the first point with enough to check.
 3. **Tray icon.** `rumber-app` with the tray icon and right-click toggle, and the play/pause icon updating. Hide the Dock icon (activation policy accessory).
+   - *Tests:* start `docs/manual-tests.md` with left/right click, multiple displays and Spaces.
 4. **Popover.** A borderless egui window anchored under the tray icon, with all controls, a light/dark palette and the equalizer animation.
+   - *Tests:* cutoff slider mapping unit tests; `tests/ui.rs` with `egui_kittest` (controls change `Params`) and light/dark snapshots; add hide-on-focus-loss to the manual checklist.
 5. **Settings.** Load on launch and save, debounced, on change.
-6. **Device changes.** Restart on a device or sample-rate change. Test by switching between AirPods and speakers mid-playback.
-7. **Ship.** `cargo-bundle` the `.app` with the icon from `Assets.xcassets`, then codesign and notarize. Add a launch-at-login option (`smappservice-rs` or a LaunchAgent plist).
+   - *Tests:* round-trip through a temp directory; missing, empty, corrupt and older-version files fall back to defaults.
+6. **Device changes.** Restart on a device or sample-rate change.
+   - *Tests:* `FakeBackend` device-change tests (rebuild at the new rate, stop during restart); manual checks for AirPods (including the call profile switch), wired headphones, unplugging a USB DAC, and sleep/wake.
+7. **Ship.** `cargo-bundle` the `.app` with the icon from `assets/`, then codesign and notarize. Add a launch-at-login option (`smappservice-rs` or a LaunchAgent plist).
+   - *Tests:* the full manual checklist, an overnight soak run (CPU and memory flat after 8 hours), and an A/B listening comparison with the Swift app.
 
 ## 10. Risks
 
