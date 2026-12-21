@@ -42,7 +42,7 @@ Speed: one 512-frame stereo buffer takes about 2.4 µs (white, brown) or 3.7 µs
 
 A low-pass filter smooths the signal by mixing each new input with a memory of what it recently produced. That feedback is what makes it work, and also what can go wrong. If the feedback is slightly too strong, each output is bigger than the one before and the signal grows without limit, like a microphone held up to its own speaker. If the filter's settings change suddenly, the memory left from the old settings can be wrong for the new ones.
 
-Finding A is the first problem and finding B is the second. Both are in the Swift app today.
+Finding A is the first problem and finding B is the second. Both were in the Swift app until they were fixed there too, later the same day. The symptoms below describe it before that.
 
 ### Finding A: the filter blows up when the cutoff is above what the device can play
 
@@ -83,15 +83,13 @@ Finding A is the first problem and finding B is the second. Both are in the Swif
 
 **Related bug.** The speech blocker had its own version of finding A: one of its ten fixed filters sits at 17 kHz, so it blew up to infinity on a 24 kHz device.
 
-**Decision (2026-12-21).** The speech blocker is removed from rumber completely, which settles both points. It does not affect findings A and B: those are in the low-pass filter that white, pink and brown all use, so their fixes are still needed.
+**Decision (2026-12-21).** The speech blocker is removed from rumber completely (and later from the Swift app), which settles both points. It does not affect findings A and B: those are in the low-pass filter that white, pink and brown all use, so their fixes are still needed.
 
-### Differences from the Swift app
+### Compared with the Swift app
 
-- No speech blocker.
-- No blow-up at low sample rates (A) and no thump on sudden cutoff changes (B).
-- Otherwise the same levels and spectrum, as measured by the tests. A by-ear comparison is part of step 7.
+- The same levels and spectrum, as measured by the tests. A by-ear comparison is part of step 7.
 
-The Swift app itself was not changed, so it still has A, B and the speech blocker's version of A.
+Fixes A and B were then copied back into the Swift app on 2026-12-21, and the speech blocker was removed there too, so both apps now offer the same noise types. The only difference: there, the audio thread retunes the filter when it notices a new cutoff, because the slider writes the value from the main thread.
 
 ## 2. CLI player
 

@@ -11,7 +11,7 @@
 //!
 //! This can happen in practice. Bluetooth headsets can drop to 16 kHz during a
 //! call, putting Nyquist at 8 kHz, below the 10 kHz top of the cutoff slider.
-//! The Swift app has no guard and does blow up there.
+//! The Swift app blew up there until it got the same guard.
 //!
 //! So a cutoff above [`MAX_FREQUENCY_RATIO`] of the sample rate is lowered to
 //! that limit. A low-pass there passes nearly everything the device can play,
@@ -32,7 +32,7 @@ const BUTTERWORTH_Q: f32 = 0.707;
 
 /// Low-pass, 12 dB per octave, −3 dB at the cutoff.
 ///
-/// The frequency response is the same as the Swift app's biquad, but this is a
+/// The frequency response is the same as a standard biquad, but this is a
 /// state-variable filter, because the cutoff slider retunes it while it runs.
 /// A biquad remembers its last two outputs; if the cutoff suddenly drops, it
 /// carries on along the old, steep slope and overshoots into a loud thump. The

@@ -6,7 +6,7 @@ The reference source is the separate Swift repo at `~/code/umber` (`github.com/h
 
 ## 1. Goal and scope
 
-Feature parity with the current Swift app, minus its speech blocker:
+Feature parity with the current Swift app:
 
 - Noise types: white, pink, brown.
 - True stereo: independent generators for left and right channels.
@@ -16,7 +16,7 @@ Feature parity with the current Swift app, minus its speech blocker:
 - Settings persist across launches (noise type, volume, cutoff, dark mode).
 - Automatic restart when the output device or sample rate changes (e.g. AirPods switching profiles).
 
-Out of scope for v1: the Swift app's speech blocker (dropped by decision, 2026-12-21), localization parity with `Localizable.xcstrings`, App Store sandboxing, platforms other than macOS (the stack allows them later).
+Out of scope for v1: a speech blocker (removed from both apps, 2026-12-21), localization parity with `Localizable.xcstrings`, App Store sandboxing, platforms other than macOS (the stack allows them later).
 
 ## 2. Stack
 
