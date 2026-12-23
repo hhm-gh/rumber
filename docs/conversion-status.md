@@ -122,7 +122,9 @@ These tests use a pretend output device (`FakeBackend`), so they need no speaker
 
 To check that the tests catch mistakes, six were made on purpose in a scratch copy, and each one failed at least one test: no output limit, no fade-out, a memory allocation in the callback, the wrong sample rate, a cancelled stop that still closes the stream, and a failed start that leaves the engine stuck.
 
-Real playback was checked on the development Mac's default output with white, pink and brown noise at low volume. Each run went from fading in to playing, fading out and stopped. This shows that macOS was asking for sound and getting it; nobody has yet listened for sound quality.
+Real playback was checked on the development Mac's default output with white, pink and brown noise at low volume. Each run went from fading in to playing, fading out and stopped. This shows that macOS was asking for sound and getting it; it does not judge sound quality.
+
+**Listening test.** The user listened to the player on 2026-12-22 and it sounds fine so far. The side-by-side comparison with the Swift app is still part of step 7.
 
 ### Finding E: stop then play quickly leaves the Swift app silent
 
