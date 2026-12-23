@@ -130,19 +130,20 @@ Real playback was checked on the development Mac's default output with white, pi
 
 **Cause.** Stop sets a 0.3-second timer to shut the audio down after the fade-out. Pressing play doesn't cancel that timer, so when it goes off it shuts down the new audio.
 
-**In rumber.** Play during a fade-out cancels the shutdown and turns the same stream back up. A test covers it. The Swift app still has this bug.
+**In rumber.** Play during a fade-out cancels the shutdown and turns the same stream back up. A test covers it. Also fixed in the Swift app on 2026-12-21.
 
 ### Finding F: a failed start leaves the Swift app stuck
 
-**Symptom.** If the audio can't start, for example with no output device, pressing play again in the Swift app does nothing. This comes from reading the code; it was not reproduced.
+**Symptom.** If the audio can't start, for example with no output device, pressing play again in the Swift app does nothing. This was first found by reading the code, then reproduced on 2026-12-21 by forcing a start to fail.
 
 **Cause.** The app records "should be playing" before it tries to start and doesn't clear that when the start fails. The next play sees it and returns early.
 
-**In rumber.** A failed start goes back to stopped and reports the error, so play can be tried again. A test covers it. The Swift app still has this bug.
+**In rumber.** A failed start goes back to stopped and reports the error, so play can be tried again. A test covers it. Also fixed in the Swift app on 2026-12-21.
+
+**GitHub checks.** The workflow runs on a GitHub Mac at every push. The first run passed on 2026-12-21.
 
 ### Not verified yet
 
-- **GitHub checks.** The workflow runs on a GitHub Mac at every push. Its first run comes with the push of this step.
 - **Switching devices for real.** The restart logic is tested only with the pretend device. That is step 6.
 
 ## 3. Tray icon
